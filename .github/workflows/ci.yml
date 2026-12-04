@@ -73,8 +73,8 @@ jobs:
 
       - name: Lint
         run: |
-          pnpm -C backend lint
-          pnpm -C frontend lint
+          (cd backend && pnpm run lint)
+          (cd frontend && pnpm run lint)
 
       - name: Vitest
         run: |
