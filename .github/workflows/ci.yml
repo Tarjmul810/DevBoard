@@ -48,6 +48,11 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -99,24 +104,5 @@ jobs:
         uses: docker/build-push-action@v5
         with:
           context: ./frontend
-          push: true
-          tags: |
-            ${{ secrets.DOCKER_HUB_USERNAME }}/devboard-frontend:latest
-            ${{ secrets.DOCKER_HUB_USERNAME }}/devboard-frontend:${{ github.sha }}
-
-  monitor:
-    needs: docker
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    if: github.event_name == 'pull_request'
-    steps:
-      - name: Post status comment
-        uses: peter-evans/create-issue-comments@v3
-        with:
-          issue-number: ${{ github.event.pull_request.number }}
-          body: |
-            ### CI/CD Status
-            - **Test**: ✅ ${if: success() || failure() }
-            - **Build**: ✅ ${if: success() }
-            - **Deploy**: Pending
-            - **Status**: Pending
+          push: false
+          tags: devboard-frontend:latest
