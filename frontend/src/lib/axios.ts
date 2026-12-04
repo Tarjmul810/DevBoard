@@ -17,7 +17,7 @@ api.interceptors.request.use((config) => {
     return config
 })
 
-export const login = async (email: string, password: string) => {
+export const login = async (email: string, password: string) =>  {
     const response = await api.post("/signin", { email, password })
     return response.data
 }   
