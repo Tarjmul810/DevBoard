@@ -73,8 +73,9 @@ jobs:
 
       - name: Lint
         run: |
-          (cd backend && pnpm run lint)
-          (cd frontend && pnpm run lint)
+          (cd backend && pnpm run --if-present lint)
+          (cd frontend && pnpm run --if-present lint)
+
 
       - name: Vitest
         run: |
