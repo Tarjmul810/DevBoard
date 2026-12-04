@@ -1,45 +1,47 @@
 import { Draggable, Droppable } from "@hello-pangea/dnd"
 import { Member, Task } from "../lib/lib"
-import { Priority } from "./Prority"
 import { TaskCard } from "./TaskCard"
-import { Dispatch, SetStateAction } from "react"
+import { Dispatch, SetStateAction, useMemo } from "react"
 
 
 export const TaskColumnCard = ({ name, type, tasks, members, selectTask, isOpen }: { name: string, type: string, tasks: Task[], members: Member[], selectTask: Dispatch<SetStateAction<string | null>>, isOpen: () => void }) => {
 
-    const typeGroup = {
-        TODO: [] as Task[],
-        IN_PROGRESS: [] as Task[],
-        IN_REVIEW: [] as Task[],
-        DONE: [] as Task[],
-    }
-
-    const grouped = tasks.reduce((acc, task) => {
-        acc[task.status].push(task)
-        return acc
-    }, typeGroup)
+    // fresh arrays every time — a memoized accumulator would accumulate
+    // copies across renders (the duplicate-task bug)
+    const grouped = useMemo(() => {
+        const groups: Record<string, Task[]> = {
+            TODO: [],
+            IN_PROGRESS: [],
+            IN_REVIEW: [],
+            DONE: [],
+        }
+        for (const task of tasks) {
+            groups[task.status]?.push(task)
+        }
+        return groups
+    }, [tasks])
 
     const member = (id: number): string => {
-        const member = members.find((member) => member.id === Number(id)) as unknown as Member 
+        const member = members.find((member) => member.id === Number(id)) as unknown as Member
         return member?.user.name?.charAt(0).toUpperCase()
     }
 
-    const Type = () => {
+    const taskCount = useMemo(() => {
         switch (type) {
             case "TODO":
-                return <span className="text-[#888888] text-sm font-medium mb-2">{grouped.TODO.length}</span>
+                return grouped.TODO.length
             case "IN_PROGRESS":
-                return <span className="text-[#888888] text-sm font-medium mb-2">{grouped.IN_PROGRESS.length}</span>
+                return grouped.IN_PROGRESS.length
             case "IN_REVIEW":
-                return <span className="text-[#888888] text-sm font-medium mb-2">{grouped.IN_REVIEW.length}</span>
+                return grouped.IN_REVIEW.length
             case "DONE":
-                return <span className="text-[#888888] text-sm font-medium mb-2">{grouped.DONE.length}</span>
+                return grouped.DONE.length
             default:
-                return <span className="text-[#888888] text-sm font-medium mb-2">{grouped.TODO.length}</span>
+                return grouped.TODO.length
         }
-    }
+    }, [type, grouped])
 
-    const TypeGroup = () => {
+    const group = useMemo(() => {
         switch (type) {
             case "TODO":
                 return grouped.TODO
@@ -52,15 +54,13 @@ export const TaskColumnCard = ({ name, type, tasks, members, selectTask, isOpen 
             default:
                 return grouped.TODO
         }
-    }
-
-    const group = TypeGroup() as Task[]
+    }, [type, grouped])
 
     return (
         <>
             <div className="flex justify-between mx-4">
                 <h2 className="text-[#888888] text-sm font-medium mb-2">{name}</h2>
-                <Type />
+                <span className="text-[#888888] text-sm font-medium mb-2">{taskCount}</span>
             </div>
 
             <Droppable droppableId={type}>
@@ -70,7 +70,7 @@ export const TaskColumnCard = ({ name, type, tasks, members, selectTask, isOpen 
                         ref={provided.innerRef}>
 
                         {group.map((task: Task, index) => (
-                            <Draggable draggableId={String(task.id)} index={index} key={index}>
+                            <Draggable draggableId={String(task.id)} index={index} key={String(task.id)}>
                                 {(provided) => (
                                     <div
                                         ref={provided.innerRef}

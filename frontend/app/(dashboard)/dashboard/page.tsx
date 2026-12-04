@@ -33,11 +33,17 @@ export default function Dashboard() {
         setIsOpen(!isOpen)
     }
 
-    const handleAddWorkspace = async () => {
-        const response = await addWorkspace(name) as any
+    interface AddWorkspaceResponse {
+  workspace: { id: number };
+  success: boolean;
+  message: string;
+}
+
+const handleAddWorkspace = async () => {
+        const response = await addWorkspace(name) as AddWorkspaceResponse
         console.log("Response", response)
         const email = localStorage.getItem("email") as string
-        const id = response.workspace.id 
+        const id = String(response.workspace.id)
         console.log(email, id)
         await addMember(email, id)
         setName("")
@@ -50,7 +56,12 @@ export default function Dashboard() {
     }
 
     useEffect(() => {
-        getWorkspace()
+        let cancelled = false
+        // Safe: setState fires only after the async request resolves, not during the effect body
+        getWorkspaces().then((response) => {
+            if (!cancelled) setWorkspace(response.workspaces)
+        })
+        return () => { cancelled = true }
     }, [])
 
     return (

@@ -3,6 +3,7 @@
 import Input from "@/src/components/Input";
 import Sidebar from "@/src/components/Sidebar";
 import { TaskColumnCard } from "@/src/components/TaskColumnCard";
+import RecentActivity from "@/src/components/RecentActivity";
 import { getComments, getMembers, getTasks, getWorkspaces } from "@/src/lib/axios";
 import { Member, Priority, Task, Workspace } from "@/src/lib/lib";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
@@ -20,7 +21,7 @@ export default function Projects() {
     const router = useRouter()
     const userName = localStorage.getItem("name") as string
     const { addComment, commentsByCard, setComments, setCommentSocketId } = useCommentStore()
-    const { tasksByStatus, setTasks, addTask, moveTask, isMoving, setSocketId } = useTaskStore()
+    const { tasksByStatus, setTasks, addTask, moveTask, setSocketId } = useTaskStore()
     const [title, setTitle] = useState("")
     const [description, setDescription] = useState("")
     const [status, setStatus] = useState<"TODO" | "IN_PROGRESS" | "IN_REVIEW" | "DONE">("TODO")
@@ -30,7 +31,6 @@ export default function Projects() {
     const [isTaskOpen, setIsTaskOpen] = useState(false)
     const [workspace, setWorkspace] = useState<Workspace[]>([])
     const [members, setMembers] = useState<Member[]>([])
-    const [boardKey, setBoardKey] = useState(0)
     const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
     const [comment, setComment] = useState<string>("")
     const comments = commentsByCard[selectedTaskId as string] || []
@@ -119,71 +119,78 @@ export default function Projects() {
 
 
     useEffect(() => {
+        // Initial data fetch
         getWorkspace()
         handleGetTasks(projectId)
         handleGetMembers()
 
-        if (socket.connected) {
+        const handleConnect = () => {
             if (socket.id === undefined) return
             setSocketId(socket.id)
             setCommentSocketId(socket.id)
-
         }
-        socket.on("connect", () => {
-            if (socket.id === undefined) return
-            setSocketId(socket.id)
-            setCommentSocketId(socket.id)
-        })
 
-        socket.on('reconnect', () => {
-            if (socket.id === undefined) return
-            setSocketId(socket.id)
-            setCommentSocketId(socket.id)
+        if (socket.connected) {
+            handleConnect()
+        }
 
-        })
+        socket.on("connect", handleConnect)
+        socket.on('reconnect', handleConnect)
 
         return () => {
-            socket.off('connect')
-            socket.off('reconnect')
+            socket.off('connect', handleConnect)
+            socket.off('reconnect', handleConnect)
         }
     }, [])
 
     useEffect(() => {
         socket.emit('join:project', projectId)
 
-        socket.on('update', ({ task, movedBy }) => {
+        const handleUpdate = ({ task, movedBy }: { task: Task, movedBy: string }) => {
             if (movedBy === socket.id) return
+            // store update re-renders the columns; no key remount needed
+            useTaskStore.getState().applyRemoteMove({ ...task })
+        }
 
-            useTaskStore.getState().applyRemoteMove({
-                ...task
-            })
-            setBoardKey(prev => prev + 1)
-        })
-
-        socket.on('comment', ({ comment, movedBy }) => {
-
+        const handleComment = (data: unknown) => {
+            const { comment, movedBy } = data as { comment: { id: string | number; content: string; taskId: string | number; created_at: string; userId: string | number; user: { name: string } }; movedBy: string };
             if (movedBy === socket.id) return
+            const newComment = {
+              id: String(comment.id),
+              content: String(comment.content),
+              taskId: String(comment.taskId),
+              created_at: String(comment.created_at),
+              userId: String(comment.userId),
+              // Use the actual comment author's name from the event, not current user
+              user: { name: String(comment.user.name) },
+            };
+            // Add comment to the correct task (from the event), not selectedTask
+            useCommentStore.getState().addRemoteComment(String(comment.taskId), newComment)
+        }
 
-            const newComment = { ...comment, user: { name: userName } }
+        const handleCommentDeleted = ({ commentId, deletedBy, taskId }: { commentId: string, deletedBy: string, taskId: string }) => {
+            if (deletedBy === socket.id) return
+            useCommentStore.getState().removeRemoteComment(taskId, commentId)
+        }
 
-            useCommentStore.getState().addRemoteComment(selectedTask?.id as string, newComment)
-        })
+        const handleTaskDeleted = ({ taskId, deletedBy }: { taskId: string, deletedBy: string }) => {
+            if (deletedBy === socket.id) return
+            // Remove the deleted task from all columns
+            useTaskStore.getState().removeRemoteTask(taskId)
+        }
+
+        socket.on('update', handleUpdate)
+        socket.on('comment', handleComment)
+        socket.on('comment:deleted', handleCommentDeleted)
+        socket.on('task:deleted', handleTaskDeleted)
 
         return () => {
-            socket.off('update')
+            socket.off('update', handleUpdate)
+            socket.off('comment', handleComment)
+            socket.off('comment:deleted', handleCommentDeleted)
+            socket.off('task:deleted', handleTaskDeleted)
         }
-    }, [selectedTask])
-
-    useEffect(() => {
-
-        if (!isMoving) {
-            setBoardKey(prev => prev + 1)
-        }
-    }, [isMoving])
-
-    useEffect(() => {
-        handleGetTasks(projectId)
-    }, [projectId])
+    }, [projectId, userName])
 
     return (
         <div className="flex min-h-screen bg-[#0f0f0f]">
@@ -203,7 +210,7 @@ export default function Projects() {
                 <div className="flex p-8 gap-8">
                     <div className="flex-1">
                         <div className="grid grid-cols-4 gap-4">
-                            <DragDropContext onDragEnd={handleDragEnd} key={boardKey}>
+                            <DragDropContext onDragEnd={handleDragEnd}>
                                 <div className="flex-1 bg-[#1a1a1a] rounded-xl p-4 flex flex-col gap-3 min-h-[70vh]">
                                     <TaskColumnCard name="Todo" type="TODO" tasks={allTasks} members={members} selectTask={setSelectedTaskId} isOpen={() => handleCommentOpen(selectedTaskId)} />
                                 </div>
@@ -218,6 +225,11 @@ export default function Projects() {
                                 </div>
                             </DragDropContext>
                         </div>
+                    </div>
+
+                    {/* Recent Activity — powered by the Go gRPC service */}
+                    <div className="flex justify-end mt-4">
+                        <RecentActivity projectId={projectId} />
                     </div>
                 </div>
 
@@ -276,10 +288,10 @@ export default function Projects() {
                         <span className="text-[10px] text-[#444] uppercase tracking-widest font-medium">Assignee</span>
                         <div className="flex items-center gap-1.5">
                             <div className="w-5 h-5 rounded-full bg-[#7c3aed]/20 border border-[#7c3aed]/30 flex items-center justify-center text-[9px] text-[#a78bfa] font-semibold">
-                                {member(selectedTask?.assigned_to!)?.charAt(0)?.toUpperCase() ?? '?'}
+                                {selectedTask?.assigned_to ? member(selectedTask.assigned_to)?.charAt(0)?.toUpperCase() ?? '?' : '?'}
                             </div>
                             <span className="text-sm text-[#bbb]">
-                                {member(selectedTask?.assigned_to!) ?? 'Unassigned'}
+                                {selectedTask?.assigned_to ? member(selectedTask.assigned_to) : 'Unassigned'}
                             </span>
                         </div>
                     </div>

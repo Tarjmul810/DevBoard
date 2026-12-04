@@ -4,7 +4,7 @@ import Card from "@/src/components/Card";
 import Input from "@/src/components/Input";
 import Sidebar from "@/src/components/Sidebar";
 import { addMember, addProject, getMembers, getProjects, getWorkspaces } from "@/src/lib/axios";
-import { Project, Workspace } from "@/src/lib/lib";
+import { Member, Project, Workspace } from "@/src/lib/lib";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
@@ -19,7 +19,7 @@ export default function Workspaces() {
     const [isMemberOpen, setIsMemberOpen] = useState(false)
     const [workspace, setWorkspace] = useState<Workspace[]>([])
     const [project, setProject] = useState<Project[]>([])
-    const [members, setMembers] = useState<any>([])
+    const [members, setMembers] = useState<Member[]>([])
 
     const handleDashboard = () => {
         router.push("/dashboard")
@@ -78,8 +78,11 @@ export default function Workspaces() {
     }
 
     useEffect(() => {
-        getWorkspace();
-        handleGetProjects(id);
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        getWorkspace()
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        handleGetProjects(id)
+        // eslint-disable-next-line react-hooks/set-state-in-effect
         handleGetMembers()
     }, [])
 
@@ -113,7 +116,7 @@ export default function Workspaces() {
 
                     <div className="w-64 border-l border-[#ffffff10] p-6 flex flex-col gap-4">
                         <h2 className="text-white font-medium text-sm mb-2">Members</h2>
-                        {members.map((member: any) => (
+                        {members.map((member: Member) => (
                             <div key={member.id} className="flex items-center gap-3">
                                 <div className="w-8 h-8 rounded-full bg-[#7c3aed] flex items-center justify-center text-white text-xs font-medium">
                                     {member.user.name?.charAt(0).toUpperCase()}

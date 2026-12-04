@@ -1,0 +1,81 @@
+# DevBoard — full local stack.
+# Fresh clone: `docker compose up --build` and open http://localhost:3000
+#
+# Services: postgres, redis, api (Node/Fastify), activity (Go/gRPC), frontend (Next.js)
+# Postgres data persists in the devboard_pg_data volume.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: devboard
+      POSTGRES_PASSWORD: devboard
+      POSTGRES_DB: devboard
+    ports:
+      - "5432:5432"
+    volumes:
+      - devboard_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U devboard -d devboard"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # Go activity service — consumes the Redis event stream, serves gRPC
+  activity:
+    build:
+      context: ./services/activity-service
+    environment:
+      REDIS_URL: redis://redis:6379
+      GRPC_ADDR: :50051
+    depends_on:
+      redis:
+        condition: service_healthy
+    ports:
+      - "50051:50051"
+
+  # Node/Fastify API — also publishes events to the stream
+  api:
+    build:
+      context: ./backend
+    environment:
+      DATABASE_URL: postgresql://devboard:devboard@postgres:5432/devboard
+      JWT_SECRET: local-dev-secret-change-me-32-chars-minimum!!
+      FRONTEND_URL: http://localhost:3000
+      REDIS_URL: redis://redis:6379
+      PORT: "3001"
+      # Go activity service reachable inside the compose network
+      ACTIVITY_GRPC_ADDR: activity:50051
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "3001:3001"
+    # Apply migrations before serving; tsx runs TypeScript directly
+    command: sh -c "pnpm prisma migrate deploy && pnpm start"
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # Browser hits the API on localhost (host port), not the compose DNS name
+        NEXT_PUBLIC_BACKEND_URL: http://localhost:3001
+    depends_on:
+      - api
+    ports:
+      - "3000:3000"
+
+volumes:
+  devboard_pg_data:

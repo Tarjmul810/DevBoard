@@ -1,258 +1,276 @@
 # DevBoard
 
-A real-time collaborative task management tool for developers and small teams. Built as a portfolio project to demonstrate full-stack engineering with live collaboration features.
+A real-time collaborative Kanban workspace for small dev teams. When a teammate moves a card, everyone sees it instantly — no refresh. Beyond the board, DevBoard records a durable, queryable **activity feed** served by a **Go microservice over gRPC**, with **Redis Streams** as the event backbone.
 
-> **Note:** The backend is hosted on Render's free tier. Cold starts may take up to 60 seconds on the first request. Please be patient.
-
----
-
-## Live Demo
-
-- **Frontend:** [devboard.vercel.app](https://track-bit-beta.vercel.app)
-- **Backend:** [devboard-api.onrender.com](https://trackbit.onrender.com)
+> **Live demo:** Frontend on Vercel, API on Render (free tier — first request may take ~60s to cold-start).
 
 ---
 
 ## Features
 
-**Authentication**
-- Secure register and login with bcrypt password hashing
-- JWT-based authentication with 1-day token expiry
-- Protected routes via custom auth middleware
+### Core Product
+- **Kanban board** — 4 columns (Todo / In Progress / In Review / Done), drag-and-drop via `@hello-pangea/dnd`
+- **Real-time sync** — drag a card in one browser, it appears in another instantly (Socket.io + Redis adapter, works across API instances)
+- **Optimistic UI** — moves apply instantly locally; automatic rollback if the server save fails
+- **Fractional ordering** — new positions get midpoint `order` values, so reordering never rewrites the whole column
+- **Comments** — per-task comment panel with live broadcast and remote delete sync
+- **Workspaces → Projects → Tasks** hierarchy with member invites by email
+- **Auth** — JWT (1-day expiry), bcrypt-hashed passwords, rate-limited login/signup
 
-**Workspaces**
-- Create multiple workspaces for different teams or projects
-- Invite team members by email
-- Members and owners have separate access levels
-- Workspace owners have full control; members have scoped access
+### Architecture Features (the interesting part)
+- **Event broker** — every task/comment mutation is published to a Redis Stream (`devboard:events`); REST → DB → broker → consumer → socket. Publishing is fire-and-forget: a broker outage never fails an HTTP request.
+- **Go activity service** — a separate Go microservice consumes the stream into an in-memory per-project feed (capped at 500 events) and serves it over **gRPC**
+- **Recent Activity panel** — the UI queries the Go service (via the Node backend) to show what happened, even after a page refresh
+- **Consumer groups** — `activity-feed` and `socket-broadcaster` each consume every event exactly once, so scaling to multiple instances is safe
+- **Graceful degradation** — Redis down? Realtime pauses but REST and the DB keep working. Go service down? The panel shows nothing but the board is fine.
+- **Cursor pagination** — `?cursor=&limit=` on all list endpoints, max 100
+- **Access-control middleware chain** — `auth → workspaceAccess → projectAccess → taskAccess`, each one Prisma query verifying the full relationship chain
+- **Input validation** — Zod schemas with length limits on every write; no raw HTML storage (React escapes on render)
 
-**Projects**
-- Create projects inside workspaces
-- Each project has its own Kanban board
-- Only workspace owners can delete projects
+---
 
-**Kanban Board**
-- Four columns: To Do, In Progress, In Review, Done
-- Drag and drop tasks between columns using `@hello-pangea/dnd`
-- Task order persists across sessions
-- Task count displayed per column
+## Architecture
 
-**Tasks**
-- Create tasks with title, description, priority, due date, and assignee
-- Priority levels: Low, Medium, High — color coded
-- Assign tasks to any workspace member
-- Partial updates — update only the fields you change
+```
+                ┌──────────────────────────── Node backend (Fastify) ─────────────────────────┐
+                │                                                                              │
+Browser ◄────── Socket.io ◄── consumer "socket-broadcaster" ◄──┐                              │
+ (React/Zustand)      ▲                                        │                              │
+      │               │                                        │ XREADGROUP                   │
+      │ drag card     │ emit("update")                         │                              │
+      ▼               │                                        │                              │
+ PUT /task/:id ──► Prisma (Postgres) ──► XADD devboard:events ──┴── Go activity-service ──┐    │
+                                                          (consumer "activity-feed")       │    │
+                                                                                           ▼    │
+                                                                      in-memory feed ◄────────┘    │
+                                                                                                   │
+ GET /activity/:id ◄── Node gRPC client ◄── gRPC :50051 ◄── ActivityService.Recent() ──────────────┘
+      ▲
+      └── RecentActivity panel (polls every 15s)
+```
 
-**Real-time Collaboration**
-- Built with WebSockets via Socket.io
-- All connected users on the same project board see task updates instantly without refreshing
-- Users join project-specific rooms on board load
-- Task status changes broadcast to all connected clients
-
-**Comments**
-- Comment on any task
-- Comments appear in a slide-over panel on task click
-- Users can only delete their own comments
-
-**State Management**
-- Active workspace and project state managed with Zustand
-- Persists active context across navigation
+**Why gRPC here:** the activity feed is an internal service-to-service call — a typed contract (`.proto`), HTTP/2, and no REST boilerplate. **Why Redis Streams instead of Kafka:** already a dependency, ordered + replayable, consumer groups built in — Kafka would be overkill at this scale.
 
 ---
 
 ## Tech Stack
 
-### Backend
-| Technology | Purpose |
-|-----------|---------|
-| Node.js + Fastify | HTTP server and REST API |
-| Prisma | ORM and database schema management |
-| PostgreSQL | Relational database |
-| Socket.io | WebSocket real-time communication |
-| JWT | Authentication tokens |
-| bcrypt | Password hashing |
-| Zod | Request body validation |
-
-### Frontend
-| Technology | Purpose |
-|-----------|---------|
-| Next.js 14 (App Router) | React framework with server-side routing |
-| TypeScript | Type safety across the codebase |
-| Tailwind CSS | Utility-first styling |
-| Zustand | Client-side state management |
-| Axios | HTTP client with request interceptors |
-| Socket.io Client | Real-time event handling |
-| @hello-pangea/dnd | Drag and drop for Kanban board |
+| Layer | Tech |
+|-------|------|
+| Frontend | Next.js 15 (App Router), TypeScript, Tailwind CSS v4, Zustand, Socket.io client, `@hello-pangea/dnd`, Motion |
+| Backend | Node.js 20, Fastify 5, TypeScript, Prisma 7 + PostgreSQL, Socket.io + Redis adapter, Zod, `@grpc/grpc-js` |
+| Activity service | **Go 1.22**, `redis/go-redis`, `google.golang.org/grpc`, protobuf |
+| Infra | Docker Compose (5 services), Redis 7 (Streams + pub/sub), PostgreSQL 16 |
 
 ---
 
-## Database Schema
+## Quick Start (one command)
 
+```bash
+docker compose up --build
 ```
-users         — id, name, avatar, email, password
-workspaces    — id, name, userId (owner)
-members       — id, userId, workspaceId
-projects      — id, name, workspaceId
-tasks         — id, title, description, status, priority, due_date, assigned_to, order, userId, projectId, created_at
-comments      — id, content, userId, taskId, created_at
+
+Then open **http://localhost:3000**. That's it — Postgres, Redis, the Go activity service, the Node API, and the frontend all start together, with migrations applied automatically.
+
+---
+
+## Running Without Docker (dev mode)
+
+### Prerequisites
+Node 20+, pnpm, Go 1.22+, PostgreSQL running locally, Redis running locally (e.g. `docker run -d --name devboard-redis -p 6379:6379 redis:7-alpine`)
+
+### 1. Database
+```bash
+cd backend
+cp .env.example .env   # fill in DATABASE_URL, JWT_SECRET (min 32 chars)
+pnpm install
+pnpm prisma migrate deploy
+```
+
+### 2. Go activity service (terminal 1)
+```bash
+cd services/activity-service
+go mod tidy
+# one-time: generate protobuf code
+protoc --go_out=proto/activitypb --go_opt=paths=source_relative \
+       --go-grpc_out=proto/activitypb --go-grpc_opt=paths=source_relative \
+       proto/activity.proto
+
+set REDIS_URL=redis://localhost:6379 && set GRPC_ADDR=:50051 && go run ./cmd
+# ✅ [activity] gRPC serving on :50051
+```
+
+### 3. Node API (terminal 2)
+```bash
+cd backend
+set JWT_SECRET=local-dev-secret-change-me-32-chars-minimum!!
+set REDIS_URL=redis://localhost:6379
+set ACTIVITY_GRPC_ADDR=localhost:50051
+pnpm dev
+# ✅ Server listening on port 3001
+```
+
+### 4. Frontend (terminal 3)
+```bash
+cd frontend
+set NEXT_PUBLIC_BACKEND_URL=http://localhost:3001
+pnpm dev
+# → http://localhost:3000
 ```
 
 ---
 
-## API Routes
+## Verification Playbook
+
+**Real-time board sync (WebSocket path):**
+1. Open two browser windows on the same project
+2. Drag a card in window 1 → appears in window 2 instantly
+
+**Event broker (Redis Stream):**
+```bash
+docker exec devboard-redis redis-cli XLEN devboard:events          # grows on every action
+docker exec devboard-redis redis-cli XPENDING devboard:events activity-feed   # drains to 0
+```
+
+**gRPC activity service:**
+```bash
+grpcurl -plaintext -d '{"projectId":1,"limit":5}' localhost:50051 activity.v1.ActivityService/Recent
+```
+
+**Recent Activity panel (full loop):** drag a task → within 15s the panel below the board shows `↔ system moved "task title"`. It survives a page refresh because the Go service persists the stream.
+
+**Tests:**
+```bash
+cd backend && pnpm exec vitest run
+```
+
+---
+
+## API
 
 ### Auth
 ```
-POST /signup          Register a new user
-POST /signin          Login and receive JWT token
+POST /signup          Register (5 req/min)
+POST /signin          Login → JWT (5 req/min)
 ```
 
-### Workspaces
+### Workspaces & members
 ```
-POST /workspace       Create a workspace
-GET  /workspace       Get all workspaces (owned + member of)
-```
-
-### Members
-```
-POST /member/:id      Invite a member by email (owner only)
-GET  /member/:id      Get all members of a workspace
+POST   /workspace                  Create workspace
+GET    /workspace?cursor=&limit=   List mine (paginated)
+POST   /workspace/:id/members      Invite by email (owner only)
+GET    /workspace/:id/members      List members
 ```
 
 ### Projects
 ```
-POST   /project/:workspaceId    Create a project
-GET    /project/:workspaceId    Get all projects in a workspace
-DELETE /project/:workspaceId    Delete a project (owner only)
+POST   /project/:workspaceId      Create
+GET    /project/:workspaceId      List (paginated)
+DELETE /project/:workspaceId      Delete (owner only)
 ```
 
 ### Tasks
 ```
-POST   /task/:projectId    Create a task
-GET    /task/:projectId    Get all tasks in a project
-PUT    /task/:taskId       Update a task (partial update)
-DELETE /task/:taskId       Delete a task
+POST   /task/:projectId           Create
+GET    /task/:projectId?status=&cursor=&limit=   List per column (paginated)
+PUT    /task/:taskId              Partial update (status/order/title/…) → publishes event
+DELETE /task/:taskId              Delete
 ```
 
 ### Comments
 ```
-POST   /comment/:taskId      Add a comment to a task
-GET    /comment/:taskId      Get all comments on a task
-DELETE /comment/:commentId   Delete your own comment
+POST   /comment/:taskId           Add → publishes event
+GET    /comment/:taskId           List
+DELETE /comment/:commentId        Delete own → publishes event
 ```
 
-### WebSocket Events
+### Activity (new — served by the Go service via gRPC)
 ```
-join:project       Client joins a project room
-task:updated       Broadcast when any task is updated
-```
-
----
-
-## Running Locally
-
-### Prerequisites
-- Node.js 18+
-- PostgreSQL database
-- pnpm (or npm)
-
-### Backend
-
-```bash
-cd backend
-pnpm install
-
-# Set up environment variables
-cp .env.example .env
-# Fill in DATABASE_URL and JWT_SECRET
-
-# Run migrations
-npx prisma migrate dev
-
-# Start server
-pnpm dev
+GET /activity/:projectId?limit=20   Recent activity feed (auth + project access required)
 ```
 
-### Frontend
+### WebSocket events
+| Event | Meaning |
+|-------|---------|
+| `join:project` | Client joins room `project:{id}` |
+| `update` | Task created/updated (carries `movedBy` socketId for echo suppression) |
+| `task:deleted` | Task removed |
+| `comment` | Comment added |
+| `comment:deleted` | Comment removed |
 
-```bash
-cd frontend
-pnpm install
-
-# Set up environment variables
-cp .env.example .env.local
-# Fill in NEXT_PUBLIC_BACKEND_URL
-
-# Start dev server
-pnpm dev
+### gRPC (activity.v1)
+```protobuf
+rpc Recent(RecentRequest{project_id, limit}) returns (RecentResponse{repeated Activity})
+rpc Health(HealthRequest) returns (HealthResponse)
 ```
-
-Frontend runs on `http://localhost:3000`  
-Backend runs on `http://localhost:8080`
 
 ---
 
 ## Project Structure
 
 ```
-devboard/
-├── backend/
+DevBoard/
+├── backend/                     # Node.js Fastify API
 │   ├── src/
-│   │   ├── routes/        Auth, workspace, project, task, comment routes
-│   │   ├── middleware/     Auth, workspace access, project access, task access
-│   │   ├── socket/        Socket.io setup and event handlers
-│   │   ├── db.ts          Prisma client instance
-│   │   └── config.ts      Environment variables
-│   └── prisma/
-│       └── schema.prisma
-└── frontend/
-    ├── app/
-    │   ├── (auth)/        Signin and signup pages
-    │   ├── (dashboard)/   Dashboard, workspace, and project pages
-    │   └── page.tsx       Landing page
-    ├── components/        Reusable components (Sidebar, Cards, Modals)
-    └── lib/
-        ├── axios.ts       Axios instance with token interceptor
-        └── socket.ts      Socket.io client instance
+│   │   ├── index.ts             # ~50 lines: app assembly only
+│   │   ├── routes/              # auth, workspace, project, task, comment, activity
+│   │   ├── plugins/             # env, redis, socket, activity (gRPC client), shared, types
+│   │   ├── events/              # publish.ts (XADD), consume.ts (socket broadcaster), types.ts
+│   │   ├── middleware.ts        # auth → workspace → project → task access chain
+│   │   ├── sanitize.ts          # Zod validation + length limits
+│   │   └── test/                # vitest: auth, middleware chain
+│   ├── prisma/                  # schema + migrations (incl. indexes)
+│   └── Dockerfile
+├── frontend/                    # Next.js 15 App Router
+│   ├── app/
+│   │   ├── (auth)/signin|signup/
+│   │   ├── (dashboard)/dashboard|workspace/[id]|project/[id]/   # project page hosts the board + activity panel
+│   │   └── page.tsx             # landing
+│   ├── src/components/          # TaskColumnCard, TaskCard, Sidebar, RecentActivity …
+│   ├── src/lib/                 # axios, socket, store (Zustand, optimistic updates)
+│   └── Dockerfile
+├── services/
+│   └── activity-service/        # Go microservice
+│       ├── cmd/main.go          # wiring: redis → store → consumer → gRPC
+│       ├── internal/consumer/   # consumer group tail (non-blocking poll)
+│       ├── internal/store/      # in-memory feed, stream replay on boot
+│       ├── internal/server/     # gRPC server
+│       ├── proto/activity.proto # the contract
+│       └── Dockerfile
+└── docker-compose.yml           # postgres + redis + activity + api + frontend
 ```
 
 ---
 
-## Key Engineering Decisions
+## Design Decisions
 
-**Why Fastify over Express?**  
-Fastify is significantly faster, has built-in TypeScript support, and a cleaner plugin and schema validation system. Better for production-grade APIs.
+**Why a broker at all?** Socket.io rooms are process-local. With two API instances behind a load balancer, a move on instance A never reaches clients on instance B. The Redis stream makes events shared state.
 
-**Why Prisma?**  
-Type-safe database queries with automatic migration management. The nested `include` and `_count` features made complex relational queries clean and readable.
+**Why Redis Streams, not Kafka/Redpanda?** Same producer/consumer/consumer-group semantics, already a dependency, replayable, ordered — at a fraction of the operational cost. The `DomainEvent` shape is broker-agnostic; swapping in Redpanda later touches only `publish.ts` and the Go consumer.
 
-**Why Zustand over Redux?**  
-Zustand has zero boilerplate. For the scope of this project — tracking active workspace and project state — it was the right tool. Redux would have been overkill.
+**Why Go for the activity service?** It's a long-running, concurrent, low-memory tail-a-stream-and-serve-over-gRPC job — Go's home turf, and the typed gRPC contract forces Node and Go to agree on a schema.
 
-**Access control middleware chain**  
-Each layer of the app has its own middleware: `authMiddleware` → `workspaceAccess` → `projectAccess` → `taskAccess`. Each middleware does one Prisma query that verifies access through the full relationship chain, keeping routes clean and secure.
+**Why polling (not `XREADGROUP BLOCK`) in the Go consumer?** A probe showed blocking reads never return through Docker Desktop's Windows port proxy — the reply is swallowed and the client times out. Non-blocking reads with a 500ms poll work everywhere; switch back to `Block: 2000` on Linux/compose for instant pickup (noted in a `shortcut:` comment).
 
-**Real-time architecture**  
-Socket.io rooms are project-scoped (`project:${projectId}`). Clients join their room on page load and leave on unmount. The REST API handles mutations; Socket.io only handles broadcasting — clean separation of concerns.
+**Why optimistic UI with rollback?** Moves feel instant on any network. `moveTask` snapshots state, applies locally, PUTs; on failure it restores the snapshot. `pendingMoves` prevents server refreshes from clobbering in-flight drags.
+
+**Trade-offs we accepted (and flagged in code):**
+- Activity panel polls every 15s rather than pushing over Socket.io
+- No outbox table — a crash between DB write and `XADD` drops one event (best-effort publish)
+- Activity `actor` is `system` — the event carries a socketId, not a username
 
 ---
 
 ## Known Limitations
 
-- Backend on Render free tier — cold starts up to 60 seconds
-- No email notifications for task assignments or mentions
-- No file attachments on tasks
+- Render free tier → ~60s API cold start
+- No email notifications or file attachments
+- No pagination UI (backend supports it; frontend loads one page)
+- Activity feed is per-process memory in Go — restarting it replays from the stream, so nothing is lost, but the feed is capped at 500 events/project
 - No mobile-optimised layout
-
----
-
-## Acknowledgements
-
-The landing page design was assisted by AI. All backend logic, database design, API architecture, real-time implementation, middleware system, and core frontend functionality were designed and built from scratch.
 
 ---
 
 ## Author
 
-**Tarjmul**  
-GitHub: [@Tarjmul810](https://github.com/Tarjmul810)
+**Tarjmul** — GitHub: [@Tarjmul810](https://github.com/Tarjmul810)

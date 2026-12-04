@@ -56,7 +56,7 @@ export interface Comment {
   content: string;
   taskId: string;
   created_at: string;
-  userId: string;
+  userId: number | string;
   user: {
     name: string;
   };
@@ -69,6 +69,7 @@ export interface CommentStore {
   setComments: (cardId: string, comments: Comment[]) => void;
   addComment: (cardId: string, text: string, userName: string) => Promise<void>;
   addRemoteComment: (cardId: string, comment: Comment) => void;
+  removeRemoteComment: (cardId: string, commentId: string) => void;
 }
 export type Priority = "LOW" | "MEDIUM" | "HIGH";
 
@@ -96,4 +97,5 @@ export interface TaskStore {
   ) => Promise<void>;
   updateSingleTask: (task: Task) => void;
   applyRemoteMove: (task: Task) => void;
+  removeRemoteTask: (taskId: string) => void;
 }

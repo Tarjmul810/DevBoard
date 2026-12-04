@@ -9,9 +9,8 @@ export const useCommentStore = create<CommentStore>((set, get) => ({
     set({ socketId: id });
   },
 
-
   setComments: (cardId: string, comments: Comment[]) => {
-    set((state: any) => ({
+    set((state) => ({
       commentsByCard: {
         ...state.commentsByCard,
         [cardId]: comments,
@@ -33,7 +32,7 @@ export const useCommentStore = create<CommentStore>((set, get) => ({
       },
     };
 
-    set((state: any) => ({
+    set((state) => ({
       commentsByCard: {
         ...state.commentsByCard,
         [cardId]: [...(state.commentsByCard[cardId] || []), newComment],
@@ -41,11 +40,10 @@ export const useCommentStore = create<CommentStore>((set, get) => ({
     }));
 
     try {
-     
       const response = await sendComment(cardId, text, socketId as string);
       const savedComment = response.data.comment;
 
-      set((state: any) => ({
+      set((state) => ({
         commentsByCard: {
           ...state.commentsByCard,
           [cardId]: state.commentsByCard[cardId].map((c: Comment) =>
@@ -54,7 +52,7 @@ export const useCommentStore = create<CommentStore>((set, get) => ({
         },
       }));
     } catch (err) {
-      set((state: any) => ({
+      set((state) => ({
         commentsByCard: {
           ...state.commentsByCard,
           [cardId]: state.commentsByCard[cardId].filter(
@@ -62,21 +60,33 @@ export const useCommentStore = create<CommentStore>((set, get) => ({
           ),
         },
       }));
-      //   toast.error('Failed to post comment, try again')
     }
   },
 
-addRemoteComment: (cardId: string, comment: Comment) => {
-  set((state) => ({
-    commentsByCard: {
-      ...state.commentsByCard,
-      [cardId]: [
-        ...(state.commentsByCard[cardId] ?? []),
-        comment
-      ]
-    }
-  }))
-}
+  addRemoteComment: (cardId: string, comment: Comment) => {
+    set((state) => {
+      const existing = state.commentsByCard[cardId] ?? [];
+      // skip if this comment id is already in the list
+      if (existing.some((c) => String(c.id) === String(comment.id))) return state;
+      return {
+        commentsByCard: {
+          ...state.commentsByCard,
+          [cardId]: [...existing, comment],
+        },
+      };
+    });
+  },
+
+  removeRemoteComment: (cardId: string, commentId: string) => {
+    set((state) => ({
+      commentsByCard: {
+        ...state.commentsByCard,
+        [cardId]: (state.commentsByCard[cardId] ?? []).filter(
+          (c) => String(c.id) !== String(commentId),
+        ),
+      },
+    }));
+  },
 }));
 
 const sortByOrder = (tasks: Task[]) =>
@@ -114,7 +124,9 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
     // keep optimistic versions of pending tasks
     for (const taskId of pendingMoves) {
       for (const status in get().tasksByStatus) {
-        const task = get().tasksByStatus[status].find((t) => t.id === taskId);
+        const task = get().tasksByStatus[status].find(
+          (t) => String(t.id) === String(taskId),
+        );
         if (task) {
           if (!grouped[task.status]) grouped[task.status] = [];
           grouped[task.status].push(task);
@@ -141,7 +153,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
     assigned_to: number,
     description?: string,
   ) => {
-    const { tasksByStatus } = get();
+    const { tasksByStatus, socketId } = get();
 
     // find the order for the new task
     // it always goes to todo, at the END of todo column
@@ -180,15 +192,15 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
         description,
       );
 
-      console.log("response", savedTask);
-
-      // 3. replace temp with real task
+      // 2. replace temp with real task — filter first so a socket event
+      // that already added the real task can't leave a duplicate
       set((state: TaskStore) => ({
         tasksByStatus: {
           ...state.tasksByStatus,
-          TODO: state.tasksByStatus["TODO"].map((t) =>
-            t.id === tempId ? savedTask.data.task : t,
-          ),
+          TODO: sortByOrder([
+            ...state.tasksByStatus["TODO"].filter((t) => t.id !== tempId && String(t.id) !== String(savedTask.data.task.id)),
+            savedTask.data.task,
+          ]),
         },
       }));
     } catch (err) {
@@ -199,14 +211,13 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
           TODO: state.tasksByStatus["TODO"].filter((t) => t.id !== tempId),
         },
       }));
-      // toast.error("Failed to create task");
     }
   },
 
   moveTask: async (taskId: string, newStatus: string, newIndex: number) => {
     const { tasksByStatus } = get();
     const snapshot = structuredClone(tasksByStatus);
-    const { socketId } = get() 
+    const { socketId } = get();
 
     set({ isMoving: true });
 
@@ -227,7 +238,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
 
     // get neighbours at destination to calculate new order
     const destColumn = tasksByStatus[newStatus] ?? [];
-    const filtered = destColumn.filter((t) => t.id !== taskId); // remove self if same column
+    const filtered = destColumn.filter((t) => String(t.id) !== String(taskId)); // remove self if same column
     const prevTask = filtered[newIndex - 1] ?? null;
     const nextTask = filtered[newIndex] ?? null;
 
@@ -241,22 +252,11 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
       pendingMoves: new Set([...state.pendingMoves, taskId]),
     }));
 
-    console.log(
-      "moving task",
-      taskId,
-      "from",
-      oldStatus,
-      "to",
-      newStatus,
-      "at",
-      newOrder,
-    );
-
     // optimistic update with correct order
     set((state) => {
       const updated = structuredClone(state.tasksByStatus);
       updated[oldStatus] = updated[oldStatus].filter(
-        (t) => t.id !== Number(taskId),
+        (t) => String(t.id) !== String(taskId),
       );
       const taskWithNew = {
         ...movedTask!,
@@ -284,7 +284,6 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
         next.delete(taskId);
         return { tasksByStatus: snapshot, pendingMoves: next };
       });
-      // toast.error("Failed to move task");
     } finally {
       set({ isMoving: false });
     }
@@ -294,7 +293,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
     set((state) => {
       const updated = structuredClone(state.tasksByStatus);
       for (const status in updated) {
-        updated[status] = updated[status].filter((t) => t.id !== task.id);
+        updated[status] = updated[status].filter((t) => String(t.id) !== String(task.id));
       }
       if (!updated[task.status]) updated[task.status] = [];
       updated[task.status].push(task);
@@ -304,27 +303,40 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
     });
   },
 
-  // store — simpler now, no index needed
-applyRemoteMove: (task: Task) => {
-  set((state) => {
-    const updated = structuredClone(state.tasksByStatus)
+  // socket event for a task created/updated by anyone (incl. ourselves via echo)
+  applyRemoteMove: (task: Task) => {
+    set((state) => {
+      const updated = structuredClone(state.tasksByStatus);
 
-    // remove from wherever it currently is
-    for (const status in updated) {
-      updated[status] = updated[status].filter(t => t.id !== task.id)
-    }
+      // remove every copy of this task wherever it is — compare as strings so
+      // a numeric id from the socket doesn't slip past a string id in state
+      for (const status in updated) {
+        updated[status] = updated[status].filter(
+          (t) => String(t.id) !== String(task.id),
+        );
+      }
 
-    // add to new column
-    if (!updated[task.status]) updated[task.status] = []
-    updated[task.status].push(task)
+      // add to its column, then sort — puts it in the exact right position
+      if (!updated[task.status]) updated[task.status] = [];
+      updated[task.status].push(task);
+      updated[task.status] = sortByOrder(updated[task.status]);
 
-    // sort by order — this puts it in the exact right position
-    updated[task.status] = sortByOrder(updated[task.status])
+      return { tasksByStatus: updated };
+    });
+  },
 
-    return { tasksByStatus: updated }
-  })
-}
+  // socket event for a task deleted by another user
+  removeRemoteTask: (taskId: string) => {
+    set((state) => {
+      const updated = structuredClone(state.tasksByStatus);
+
+      for (const status in updated) {
+        updated[status] = updated[status].filter(
+          (t) => String(t.id) !== String(taskId),
+        );
+      }
+
+      return { tasksByStatus: updated };
+    });
+  },
 }));
-
-
-// export const use

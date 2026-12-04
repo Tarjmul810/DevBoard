@@ -14,6 +14,19 @@ declare module "fastify" {
   }
 }
 
+interface AuthenticatedRequest extends FastifyRequest {
+  user: {
+    userId: number;
+    workspaceId?: number;
+    projectId?: number;
+    taskId?: number;
+  };
+}
+
+interface ParamsWithId {
+  id: string;
+}
+
 export const authMiddlware = async (
   request: FastifyRequest,
   reply: FastifyReply,
@@ -27,118 +40,154 @@ export const authMiddlware = async (
 
     const decoded = jwt.verify(token, SECRET) as JwtPayload;
 
-    if (!decoded)
-      return reply.status(404).send({
+    if (!decoded || !decoded.id)
+      return reply.status(401).send({
         success: false,
-        message: "Internal Server Error",
+        message: "Invalid token",
       });
 
-    request.user = { userId: decoded.id };
+    (request as AuthenticatedRequest).user = { userId: decoded.id as number };
   } catch (error) {
-    return reply.status(404).send({
+    return reply.status(401).send({
       success: false,
-      message: "Internal Server Error",
+      message: "Unauthorized",
     });
   }
 };
 
-export const workspaceAccess = async (request: FastifyRequest, reply: FastifyReply) => {
+export const workspaceAccess = async (
+  request: FastifyRequest,
+  reply: FastifyReply,
+) => {
+  const authRequest = request as AuthenticatedRequest;
+  const userId = authRequest.user.userId;
+  const params = authRequest.params as ParamsWithId;
+  const workspaceId = parseInt(params.id, 10);
 
-    const userId = request.user.userId
-    const workspaceId = parseInt((request.params as { id: string }).id)
-    try {
-        const access = await prisma.member.findFirst({
+  if (isNaN(workspaceId)) {
+    return reply.status(400).send({
+      success: false,
+      message: "Invalid workspace ID",
+    });
+  }
+
+  try {
+    const access = await prisma.member.findFirst({
       where: {
         workspaceId,
         OR: [
-          { userId},
-          { workspace: { userId } }
-        ]
-      }
-    })
+          { userId },
+          { workspace: { userId } },
+        ],
+      },
+    });
 
-    if (!access) return reply.status(401).send({
+    if (!access)
+      return reply.status(401).send({
+        success: false,
+        message: "Unauthorized",
+      });
+
+    authRequest.user.workspaceId = workspaceId;
+  } catch (error) {
+    console.error("workspaceAccess error:", error);
+    return reply.status(500).send({
       success: false,
-      message: 'Unauthorized'
-    })
+      message: "Internal server error",
+    });
+  }
+};
 
-    request.user.workspaceId = workspaceId
+export const projectAccess = async (
+  request: FastifyRequest,
+  reply: FastifyReply,
+) => {
+  const authRequest = request as AuthenticatedRequest;
+  const userId = authRequest.user.userId;
+  const params = authRequest.params as ParamsWithId;
+  const projectId = parseInt(params.id, 10);
 
-    } catch (error) {
-        return reply.status(500).send({
-            success: false,
-            message: 'Internal server error',
-            error
-        })
-    }
-}
+  if (isNaN(projectId)) {
+    return reply.status(400).send({
+      success: false,
+      message: "Invalid project ID",
+    });
+  }
 
-
-export const projectAccess = async (request: FastifyRequest, reply: FastifyReply) => {
-
-    const userId = request.user.userId
-    const projectId = parseInt((request.params as { id: string }).id)
-    try {
-      const project = await prisma.project.findFirst({
+  try {
+    const project = await prisma.project.findFirst({
       where: {
         id: projectId,
         workspace: {
           OR: [
-            {userId},
-            {member: {some: {userId}} }
-          ]
-        }
-      }
-    })
+            { userId },
+            { member: { some: { userId } } },
+          ],
+        },
+      },
+    });
 
-    if (!project) return reply.status(401).send({
+    if (!project)
+      return reply.status(401).send({
+        success: false,
+        message: "Unauthorized",
+      });
+
+    authRequest.user.workspaceId = project.workspaceId;
+    authRequest.user.projectId = projectId;
+  } catch (error) {
+    console.error("projectAccess error:", error);
+    return reply.status(500).send({
       success: false,
-      message: 'Unauthorized'
-    })
+      message: "Internal server error",
+    });
+  }
+};
 
-    request.user.workspaceId = project.workspaceId
-    request.user.projectId = projectId
+export const taskAccess = async (
+  request: FastifyRequest,
+  reply: FastifyReply,
+) => {
+  const authRequest = request as AuthenticatedRequest;
+  const userId = authRequest.user.userId;
+  const params = authRequest.params as ParamsWithId;
+  const taskId = parseInt(params.id, 10);
 
-    } catch (error) {
-        return reply.status(500).send({
-            success: false,
-            message: 'Internal server error'
-        })
-    }
-}
+  if (isNaN(taskId)) {
+    return reply.status(400).send({
+      success: false,
+      message: "Invalid task ID",
+    });
+  }
 
-export const taskAccess = async (request: FastifyRequest, reply: FastifyReply) => {
-
-    const userId = request.user.userId
-    const taskId = parseInt((request.params as { id: string }).id)
-    
-    try {
-        const project = await prisma.task.findFirst({
+  try {
+    const task = await prisma.task.findFirst({
       where: {
         id: taskId,
         project: {
           workspace: {
             OR: [
-              {userId},
-              {member: {some: {userId}} }
-            ]
-          }
-        }
-      }
-    })
+              { userId },
+              { member: { some: { userId } } },
+            ],
+          },
+        },
+      },
+    });
 
-    if (!project) return reply.status(401).send({
+    if (!task)
+      return reply.status(401).send({
+        success: false,
+        message: "Unauthorized",
+      });
+
+    authRequest.user.projectId = task.projectId;
+    authRequest.user.taskId = task.id;
+  } catch (error) {
+    console.error("taskAccess error:", error);
+    return reply.status(500).send({
       success: false,
-      message: 'Unauthorized'
-    })
-
-    request.user.projectId = project.projectId
-    request.user.taskId = project.id
-
-    } catch (error) {
-        return reply.status(500).send({
-            success: false,
-            message: 'Internal server error'
-        })
-    }
-}
+      message: "Internal server error",
+    });
+  }
+};

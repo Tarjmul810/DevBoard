@@ -1,5 +1,3 @@
-import { Workspace } from "../lib/lib";
-
 export default function Card({ name, projects, members, handleWorkspace }: { name: string, projects?: number, members?: number, handleWorkspace: () => void }) {
 
     return (

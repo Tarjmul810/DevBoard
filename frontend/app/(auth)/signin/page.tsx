@@ -2,7 +2,6 @@
 import Link from "next/link"
 import { useState } from "react"
 import { login } from "../../../src/lib/axios"
-import { Request } from "../../../src/lib/lib"
 import { useRouter } from "next/navigation"
 
 export default function Signin() {
@@ -15,6 +14,7 @@ export default function Signin() {
     const handleSubmit = async (e: React.SubmitEvent<HTMLFormElement>) => {
         e.preventDefault()
         setLoading(true)
+        console.log("email", email, password)
         const response = await login(email, password)
         localStorage.setItem("token", response.data.token)
         localStorage.setItem("email", email)
@@ -62,7 +62,7 @@ export default function Signin() {
                     </button>
                 </form>
                 <p className="text-[#888888] text-sm text-center">
-                    Don't have an account?{" "}
+                    Don&apos;t have an account?{" "}
                     <Link href="/signup" className="text-[#7c3aed] hover:underline">
                         Sign up
                     </Link>

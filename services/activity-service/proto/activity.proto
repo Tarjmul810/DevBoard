@@ -1,0 +1,41 @@
+syntax = "proto3";
+
+package activity.v1;
+
+option go_package = "github.com/tarjmul/devboard-activity/proto/activitypb";
+
+// ActivityService exposes the recent-activity feed stored by the
+// Go consumer that tails the Redis "devboard:events" stream.
+service ActivityService {
+  // Recent returns the newest activity entries for a project,
+  // newest first. Used by the backend for the "Recent Activity" panel.
+  rpc Recent(RecentRequest) returns (RecentResponse);
+
+  // Health reports whether the service can reach its Redis store.
+  rpc Health(HealthRequest) returns (HealthResponse);
+}
+
+message RecentRequest {
+  int64 project_id = 1;
+  int32 limit = 2; // optional, defaults to 20 server-side, max 100
+}
+
+message RecentResponse {
+  repeated Activity activities = 1;
+}
+
+message Activity {
+  string id = 1;          // Redis stream entry id
+  string type = 2;        // task.updated, comment.created, ...
+  int64 project_id = 3;
+  string actor = 4;       // user name if available, else "system"
+  string summary = 5;     // human-readable line
+  int64 created_at_ms = 6;
+}
+
+message HealthRequest {}
+
+message HealthResponse {
+  bool ok = 1;
+  string redis_addr = 2;
+}
