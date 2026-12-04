@@ -1,7 +1,7 @@
 name: CI/CD
 
 on:
-  workflow_dispatch: # Adds a manual "Run workflow" button in GitHub Actions
+  workflow_dispatch:
   push:
     branches: [ main, develop ]
     paths:
@@ -58,28 +58,39 @@ jobs:
         with:
           node-version: "20"
           cache: "pnpm"
+          cache-dependency-path: "**/pnpm-lock.yaml"
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: |
+          pnpm --dir backend install --frozen-lockfile
+          pnpm --dir frontend install --frozen-lockfile
 
       - name: Generate Prisma Client & Migrate
-        run: pnpm --filter backend exec prisma migrate deploy
+        run: pnpm --dir backend exec prisma migrate deploy
 
       - name: Typecheck
-        run: pnpm exec tsc --noEmit
+        run: |
+          pnpm --dir backend exec tsc --noEmit
+          pnpm --dir frontend exec tsc --noEmit
 
       - name: Lint
-        run: pnpm lint
+        run: |
+          pnpm --dir backend lint
+          pnpm --dir frontend lint
 
       - name: Vitest
-        run: pnpm exec vitest run --reporter=verbose
+        run: |
+          pnpm --dir backend exec vitest run --reporter=verbose
+          pnpm --dir frontend exec vitest run --reporter=verbose
 
       - name: Upload coverage
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: coverage-report
-          path: ./coverage/
+          path: |
+            backend/coverage/
+            frontend/coverage/
 
   docker:
     needs: test
