@@ -7,5 +7,5 @@ export default function Card({ name, projects, members, handleWorkspace }: { nam
             {projects !== undefined && <span className="text-[#888888] text-sm">{projects} Projects</span>}
             {members !== undefined && <span className="text-[#888888] text-sm">{members} members</span>}
         </div>
-    )
+     )
 }
