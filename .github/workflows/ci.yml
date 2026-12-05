@@ -60,8 +60,9 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pnpm --dir backend install --frozen-lockfile
-          pnpm --dir frontend install --frozen-lockfile
+          (cd backend && pnpm install --frozen-lockfile --ignore-workspace)
+          (cd frontend && pnpm install --frozen-lockfile --ignore-workspace)
+
 
       - name: Generate Prisma Client & Migrate
         run: pnpm --dir backend exec prisma migrate deploy
