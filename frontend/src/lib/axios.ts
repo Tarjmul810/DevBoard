@@ -1,6 +1,5 @@
 import axios from "axios";
 import { BACKEND_URL } from "./lib";
-import { config } from "process";
 
 const api = axios.create({
     baseURL: BACKEND_URL,

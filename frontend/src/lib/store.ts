@@ -51,7 +51,7 @@ export const useCommentStore = create<CommentStore>((set, get) => ({
           ),
         },
       }));
-    } catch (err) {
+    } catch {
       set((state) => ({
         commentsByCard: {
           ...state.commentsByCard,
@@ -153,7 +153,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
     assigned_to: number,
     description?: string,
   ) => {
-    const { tasksByStatus, socketId } = get();
+    const { tasksByStatus } = get();
 
     // find the order for the new task
     // it always goes to todo, at the END of todo column
@@ -203,7 +203,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
           ]),
         },
       }));
-    } catch (err) {
+    } catch  {
       // rollback — remove temp task
       set((state) => ({
         tasksByStatus: {
@@ -278,7 +278,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
         next.delete(taskId);
         return { pendingMoves: next };
       });
-    } catch (err) {
+    } catch {
       set((state) => {
         const next = new Set(state.pendingMoves);
         next.delete(taskId);

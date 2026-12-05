@@ -93,7 +93,7 @@ export function LiveBoard() {
 
             return (
               <Droppable key={col.id} droppableId={col.id}>
-                {(provided, snapshot) => (
+                {(provided) => (
                   <div
                     ref={provided.innerRef}
                     {...provided.droppableProps}

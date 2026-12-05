@@ -78,13 +78,16 @@ export default function Workspaces() {
     }
 
     useEffect(() => {
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        getWorkspace()
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        handleGetProjects(id)
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        handleGetMembers()
-    }, [])
+        const init = async () => {
+            await Promise.resolve();
+            getWorkspace();
+            handleGetProjects(id);
+            handleGetMembers();
+        };
+
+        init()
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [id])
 
 
     return (

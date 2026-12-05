@@ -24,7 +24,8 @@ export default function Projects() {
     const { tasksByStatus, setTasks, addTask, moveTask, setSocketId } = useTaskStore()
     const [title, setTitle] = useState("")
     const [description, setDescription] = useState("")
-    const [status, setStatus] = useState<"TODO" | "IN_PROGRESS" | "IN_REVIEW" | "DONE">("TODO")
+    
+    const [status] = useState<"TODO" | "IN_PROGRESS" | "IN_REVIEW" | "DONE">("TODO")
     const [assigned_to, setAssigned_to] = useState(0)
     const [priority, setPriority] = useState<Priority>("LOW")
     const [isOpen, setIsOpen] = useState(false)
@@ -141,7 +142,9 @@ export default function Projects() {
             socket.off('connect', handleConnect)
             socket.off('reconnect', handleConnect)
         }
-    }, [])
+
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [projectId])
 
     useEffect(() => {
         socket.emit('join:project', projectId)

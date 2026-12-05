@@ -49,7 +49,6 @@ export default function RecentActivity({ projectId }: { projectId: string }) {
 
     fetchActivity()
 
-    console.log("activities", activities)
     // poll every 15s — the Go service is the source of truth
     const interval = setInterval(fetchActivity, 15_000)
     return () => {
